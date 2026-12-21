@@ -1,0 +1,103 @@
+<mujoco model="arm">
+  <!-- Units: metres, kilograms, radians.
+       With every joint at 0 the arm points straight out along +x.
+       Positive shoulder/elbow/wrist angles pitch the arm UP. -->
+  <compiler angle="radian" autolimits="true"/>
+  <option timestep="0.002" integrator="implicitfast" cone="elliptic" impratio="10"/>
+  <visual>
+    <global offwidth="1280" offheight="960" azimuth="130" elevation="-25"/>
+    <headlight ambient="0.35 0.35 0.35" diffuse="0.4 0.4 0.4"/>
+  </visual>
+  <statistic center="0.15 0 0.2" extent="0.8"/>
+
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.75 0.83 0.9" rgb2="0.95 0.97 1" width="256" height="256"/>
+    <texture name="grid" type="2d" builtin="checker" rgb1="0.82 0.84 0.86" rgb2="0.74 0.76 0.79" width="256" height="256"/>
+    <!-- Each floor square is 10 cm. -->
+    <material name="floor" texture="grid" texrepeat="10 10" texuniform="true"/>
+    <material name="dark" rgba="0.2 0.22 0.26 1"/>
+    <material name="link" rgba="0.95 0.55 0.15 1"/>
+    <material name="finger" rgba="0.35 0.38 0.43 1"/>
+  </asset>
+
+  <default>
+    <!-- Contact bits: the arm touches the floor and the apple, but not itself. -->
+    <default class="arm">
+      <geom contype="2" conaffinity="0"/>
+      <joint armature="0.05" damping="1"/>
+    </default>
+    <default class="world">
+      <geom contype="1" conaffinity="3"/>
+    </default>
+  </default>
+
+  <worldbody>
+    <light pos="0.5 -0.8 2" dir="-0.2 0.4 -1" diffuse="0.6 0.6 0.6"/>
+    <geom name="floor" class="world" type="plane" size="2 2 0.1" material="floor" condim="6" friction="1 0.01 0.003"/>
+    <geom name="pedestal" class="arm" type="cylinder" fromto="0 0 0 0 0 0.12" size="0.07" material="dark"/>
+
+    <body name="turret" pos="0 0 0.12" childclass="arm" gravcomp="1">
+      <joint name="base" axis="0 0 1" range="-2.97 2.97"/>
+      <geom type="cylinder" fromto="0 0 0 0 0 0.05" size="0.055" mass="0.8" material="link"/>
+      <geom type="cylinder" fromto="0 -0.045 0.08 0 0.045 0.08" size="0.04" mass="0.4" material="dark"/>
+
+      <body name="upper_arm" pos="0 0 0.08" gravcomp="1">
+        <joint name="shoulder" axis="0 -1 0" range="-0.35 2.8"/>
+        <geom type="capsule" fromto="0 0 0 0.30 0 0" size="0.028" mass="1.0" material="link"/>
+
+        <body name="forearm" pos="0.30 0 0" gravcomp="1">
+          <joint name="elbow" axis="0 -1 0" range="-2.7 2.7"/>
+          <geom type="cylinder" fromto="0 -0.036 0 0 0.036 0" size="0.034" mass="0.2" material="dark"/>
+          <geom type="capsule" fromto="0 0 0 0.25 0 0" size="0.023" mass="0.6" material="link"/>
+
+          <body name="gripper" pos="0.25 0 0" gravcomp="1">
+            <joint name="wrist" axis="0 -1 0" range="-2.3 2.3"/>
+            <geom type="cylinder" fromto="0 -0.03 0 0 0.03 0" size="0.028" mass="0.1" material="dark"/>
+            <geom type="capsule" fromto="0 0 0 0.075 0 0" size="0.018" mass="0.1" material="link"/>
+            <geom name="palm" type="box" pos="0.085 0 0" size="0.010 0.065 0.018" mass="0.1" material="dark"/>
+            <!-- The grasp point: midway between the fingers. This is "the gripper position". -->
+            <site name="grasp" pos="0.15 0 0" size="0.005" rgba="0 0.8 1 1"/>
+
+            <body name="finger_left" pos="0.095 0 0" gravcomp="1">
+              <joint name="finger_left" type="slide" axis="0 1 0" range="0 0.05" armature="0.1" damping="5"/>
+              <geom name="finger_left" type="box" pos="0.0375 0.006 0" size="0.0375 0.006 0.015" mass="0.05"
+                    material="finger" condim="6" friction="1.2 0.02 0.002"/>
+            </body>
+            <body name="finger_right" pos="0.095 0 0" gravcomp="1">
+              <joint name="finger_right" type="slide" axis="0 -1 0" range="0 0.05" armature="0.1" damping="5"/>
+              <geom name="finger_right" type="box" pos="0.0375 -0.006 0" size="0.0375 0.006 0.015" mass="0.05"
+                    material="finger" condim="6" friction="1.2 0.02 0.002"/>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+
+    <body name="apple" pos="0.40 0 0.04">
+      <freejoint name="apple"/>
+      <geom name="apple" class="world" type="sphere" size="0.04" mass="0.2" rgba="0.85 0.12 0.12 1"
+            condim="6" friction="1 0.01 0.003"/>
+      <geom type="capsule" fromto="0 0 0.038 0.004 0 0.052" size="0.003" mass="0" contype="0" conaffinity="0" rgba="0.35 0.22 0.1 1"/>
+    </body>
+
+    <!-- Marker for goal positions. Purely visual; hidden unless a scenario uses it. -->
+    <body name="goal" mocap="true" pos="0 0 -1">
+      <geom name="goal" type="sphere" size="0.012" contype="0" conaffinity="0" rgba="0.1 0.75 0.3 0.6"/>
+    </body>
+  </worldbody>
+
+  <equality>
+    <!-- One motor drives both fingers. -->
+    <joint joint1="finger_right" joint2="finger_left" polycoef="0 1 0 0 0" solref="0.005 1"/>
+  </equality>
+
+  <actuator>
+    <!-- Built-in position motors: set a target angle and they push towards it. -->
+    <position name="base" joint="base" kp="300" dampratio="1" ctrlrange="-2.97 2.97" forcerange="-40 40"/>
+    <position name="shoulder" joint="shoulder" kp="500" dampratio="1" ctrlrange="-0.35 2.8" forcerange="-60 60"/>
+    <position name="elbow" joint="elbow" kp="300" dampratio="1" ctrlrange="-2.7 2.7" forcerange="-40 40"/>
+    <position name="wrist" joint="wrist" kp="100" dampratio="1" ctrlrange="-2.3 2.3" forcerange="-15 15"/>
+    <!-- Target is how far EACH finger is from the centre (half the opening). -->
+    <position name="gripper" joint="finger_left" kp="1000" dampratio="1" ctrlrange="0 0.05" forcerange="-20 20"/>
+  </actuator>
+</mujoco>
