@@ -11,6 +11,9 @@ from arm.sim import BASE_HEIGHT, UPPER_ARM, FOREARM, GRIPPER
 
 import math
 
+MAX_SPEED = 2.0 # rad/s
+MAX_ACCELERATION = 10.0 # rad/s^2
+
 
 def joints_from_coord(coords: np.ndarray):
     x,y,z = coords[0], coords[1], coords[2]
@@ -37,13 +40,37 @@ class Controller:
         self.start = obs.joint_positions
 
         self.joints = None
-        if obs.goal is not None and obs.goal.shape == (3,):
-            self.joints = joints_from_coord(obs.goal)
+        self.deltas = None
+
+        if obs.goal is not None:
+            if obs.goal.shape == (3,):
+                self.joints = joints_from_coord(obs.goal)
+                
+            if obs.goal.shape == (4,):
+                self.joints = obs.goal
+
+            self.deltas = self.joints - self.start
+            
+            self.start_time = obs.time
+            self.total_t = np.max(
+                np.concat((
+                    np.array([1.5*abs(d)/MAX_SPEED for d in self.deltas]),
+                    np.array([math.sqrt(6*abs(d)/MAX_ACCELERATION) for d in self.deltas]),
+                ))
+            )
 
     def step(self, obs: Observation) -> Command:
         """Called 100 times per simulated second."""
         if self.joints is not None:
-            return Command(joints=self.joints, gripper=GRIPPER_MAX)
+            elapsed = obs.time - self.start_time
+
+            if elapsed >= self.total_t:
+                return Command(joints=self.joints, gripper=GRIPPER_MAX)
+
+            tau = elapsed / self.total_t
+            next_joint_angles = self.deltas * (-2*tau**3+3*tau**2) + self.start
+
+            return Command(joints=next_joint_angles, gripper=GRIPPER_MAX)
 
         return Command(joints=self.start, gripper=GRIPPER_MAX)
 
