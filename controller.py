@@ -41,6 +41,7 @@ class Controller:
 
         self.joints = None
         self.deltas = None
+        self.pickup = False
 
         if obs.goal is not None:
             if obs.goal.shape == (3,):
@@ -49,8 +50,13 @@ class Controller:
             if obs.goal.shape == (4,):
                 self.joints = obs.goal
 
+        elif obs.apple_position is not None:
+            self.pickup = True
+            self.joints = joints_from_coord(obs.apple_position)
+
+        if self.joints is not None:
             self.deltas = self.joints - self.start
-            
+                        
             self.start_time = obs.time
             self.total_t = np.max(
                 np.concat((
