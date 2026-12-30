@@ -93,7 +93,7 @@ class Controller:
                     end_joints=self.joints_from_coord(
                         np.array([obs.apple_position[0], obs.apple_position[1], obs.apple_position[2]]),
                     ),
-                    gripper_gap=0.07,
+                    gripper_gap=0.05,
                     start_time=0.0,
                     min_duration=0.0,
                 ),
@@ -104,7 +104,7 @@ class Controller:
                     end_joints=self.joints_from_coord(
                         np.array([obs.apple_position[0], obs.apple_position[1], obs.apple_position[2]+0.2]),
                     ),
-                    gripper_gap=0.07,
+                    gripper_gap=0.05,
                     start_time=0.0,
                     min_duration=0.0,
                 )
@@ -135,7 +135,7 @@ class Controller:
             elapsed = obs.time - self.current_phase.start_time
             velocity = math.sqrt(np.sum(obs.joint_velocities**2))
 
-            if elapsed >= self.current_phase.min_duration and diff < ANGLE_DIFF_THRESHOLD:
+            if elapsed >= self.current_phase.min_duration and diff < ANGLE_DIFF_THRESHOLD and velocity < VELOCITY_THRESHOLD:
                 if self.current_phase_idx == len(self.motion) - 1:
                     return Command(joints=self.current_phase.end_joints, gripper=obs.gripper_opening)
 
