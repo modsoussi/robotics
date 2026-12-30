@@ -9,74 +9,144 @@ import numpy as np
 from arm import GRIPPER_MAX, Command, Observation
 from arm.sim import BASE_HEIGHT, UPPER_ARM, FOREARM, GRIPPER
 
+from dataclasses import dataclass
+
 import math
 
 MAX_SPEED = 2.0 # rad/s
 MAX_ACCELERATION = 10.0 # rad/s^2
 
+APPLE_DIAMETER = 0.08 # in meters, so 8cm
 
-def joints_from_coord(coords: np.ndarray):
-    x,y,z = coords[0], coords[1], coords[2]
-    delta = np.arctan2(y,x)
-    r = math.hypot(x, y)
+ANGLE_DIFF_THRESHOLD = 2E-3 # in rad
+VELOCITY_THRESHOLD = 5E03 # rad/s
 
-    z_wrist = z - BASE_HEIGHT + GRIPPER
-    r_wrist = r
 
-    beta = -1 * math.acos((z_wrist**2+r_wrist**2-UPPER_ARM**2-FOREARM**2)/(2*UPPER_ARM*FOREARM))
+@dataclass()
+class Phase:
+    """Describes one phase of motion"""
 
-    A = UPPER_ARM + FOREARM*math.cos(beta)
-    B = FOREARM * math.sin(beta)
-
-    alpha = np.arctan2(A*z_wrist - B*r_wrist, A*r_wrist + B*z_wrist)
-
-    gamma = -math.pi/2 - alpha - beta
-
-    return np.array([delta, alpha, beta, gamma])
+    start_joints: np.ndarray
+    end_joints: np.ndarray
+    gripper_gap: float
+    start_time: float
+    min_duration: float
 
 class Controller:
     def reset(self, obs: Observation):
         """Called once at the start of a scenario."""
         self.start = obs.joint_positions
 
-        self.joints = None
-        self.deltas = None
-        self.pickup = False
+        self.motion = []
+        self.current_phase = None
 
         if obs.goal is not None:
             if obs.goal.shape == (3,):
-                self.joints = joints_from_coord(obs.goal)
+                self.motion = [
+                    Phase(
+                        start_joints=obs.joint_positions,
+                        end_joints=self.joints_from_coord(obs.goal),
+                        gripper_gap=GRIPPER_MAX,
+                        start_time=obs.time,
+                        min_duration=0.0
+                    )
+                ]
                 
             if obs.goal.shape == (4,):
-                self.joints = obs.goal
+                self.motion = [
+                    Phase(
+                        start_joints=obs.joint_positions,
+                        end_joints=obs.goal,
+                        gripper_gap=GRIPPER_MAX,
+                        start_time=obs.time,
+                        min_duration=0.0
+                    )
+                ]
 
         elif obs.apple_position is not None:
             self.pickup = True
-            self.joints = joints_from_coord(obs.apple_position)
+            self.motion = [
+                Phase(
+                    start_joints=obs.joint_positions,
+                    end_joints=self.joints_from_coord(
+                        np.array([obs.apple_position[0], obs.apple_position[1], obs.apple_position[2] + 0.08])
+                    ),
+                    gripper_gap=GRIPPER_MAX,
+                    start_time=obs.time,
+                    min_duration=0.0
+                ),
+                Phase(
+                    start_joints=self.joints_from_coord(
+                        np.array([obs.apple_position[0], obs.apple_position[1], obs.apple_position[2] + 0.08])
+                    ),
+                    end_joints=self.joints_from_coord(
+                        np.array([obs.apple_position[0], obs.apple_position[1], obs.apple_position[2]]),
+                    ),
+                    gripper_gap=GRIPPER_MAX,
+                    start_time=0.0,
+                    min_duration=0.0,
+                ),
+                Phase(
+                    start_joints=self.joints_from_coord(
+                        np.array([obs.apple_position[0], obs.apple_position[1], obs.apple_position[2]])
+                    ),
+                    end_joints=self.joints_from_coord(
+                        np.array([obs.apple_position[0], obs.apple_position[1], obs.apple_position[2]]),
+                    ),
+                    gripper_gap=0.07,
+                    start_time=0.0,
+                    min_duration=0.0,
+                ),
+                Phase(
+                    start_joints=self.joints_from_coord(
+                        np.array([obs.apple_position[0], obs.apple_position[1], obs.apple_position[2]])
+                    ),
+                    end_joints=self.joints_from_coord(
+                        np.array([obs.apple_position[0], obs.apple_position[1], obs.apple_position[2]+0.2]),
+                    ),
+                    gripper_gap=0.07,
+                    start_time=0.0,
+                    min_duration=0.0,
+                )
+            ]
 
-        if self.joints is not None:
-            self.deltas = self.joints - self.start
-                        
-            self.start_time = obs.time
-            self.total_t = np.max(
-                np.concat((
-                    np.array([1.5*abs(d)/MAX_SPEED for d in self.deltas]),
-                    np.array([math.sqrt(6*abs(d)/MAX_ACCELERATION) for d in self.deltas]),
-                ))
-            )
+        if len(self.motion) > 0:
+            self.start_motion_phase(0, obs)
+
+    def start_motion_phase(self, phase_idx: int, obs: Observation):
+        phase = self.motion[phase_idx]
+        self.deltas = phase.end_joints - phase.start_joints
+                                
+        phase.start_time = obs.time
+        phase.min_duration = np.max(
+            np.concat((
+                np.array([1.5*abs(d)/MAX_SPEED for d in self.deltas]),
+                np.array([math.sqrt(6*abs(d)/MAX_ACCELERATION) for d in self.deltas]),
+            ))
+        ) + 0.5
+
+        self.current_phase = phase
+        self.current_phase_idx = phase_idx
 
     def step(self, obs: Observation) -> Command:
         """Called 100 times per simulated second."""
-        if self.joints is not None:
-            elapsed = obs.time - self.start_time
+        if self.current_phase is not None:
+            diff = self.adiff(obs.joint_positions, self.current_phase.end_joints)
+            elapsed = obs.time - self.current_phase.start_time
+            velocity = math.sqrt(np.sum(obs.joint_velocities**2))
 
-            if elapsed >= self.total_t:
-                return Command(joints=self.joints, gripper=GRIPPER_MAX)
+            if elapsed >= self.current_phase.min_duration and diff < ANGLE_DIFF_THRESHOLD:
+                if self.current_phase_idx == len(self.motion) - 1:
+                    return Command(joints=self.current_phase.end_joints, gripper=obs.gripper_opening)
 
-            tau = elapsed / self.total_t
-            next_joint_angles = self.deltas * (-2*tau**3+3*tau**2) + self.start
+                
+                self.start_motion_phase(self.current_phase_idx+1, obs)
+                elapsed = 0
 
-            return Command(joints=next_joint_angles, gripper=GRIPPER_MAX)
+            tau = elapsed / self.current_phase.min_duration
+            next_joint_angles = self.deltas * (-2*tau**3+3*tau**2) + self.current_phase.start_joints
+
+            return Command(joints=next_joint_angles, gripper=self.current_phase.gripper_gap)
 
         return Command(joints=self.start, gripper=GRIPPER_MAX)
 
@@ -92,3 +162,26 @@ class Controller:
         y = r*math.sin(delta)
 
         return np.array([x,y,h])
+
+    def joints_from_coord(self, coords: np.ndarray) -> np.ndarray:
+        x,y,z = coords[0], coords[1], coords[2]
+        delta = np.arctan2(y,x)
+        r = math.hypot(x, y)
+
+        z_wrist = z - BASE_HEIGHT + GRIPPER
+        r_wrist = r
+
+        beta = -1 * math.acos((z_wrist**2+r_wrist**2-UPPER_ARM**2-FOREARM**2)/(2*UPPER_ARM*FOREARM))
+
+        A = UPPER_ARM + FOREARM*math.cos(beta)
+        B = FOREARM * math.sin(beta)
+
+        alpha = np.arctan2(A*z_wrist - B*r_wrist, A*r_wrist + B*z_wrist)
+
+        gamma = -math.pi/2 - alpha - beta
+
+        return np.array([delta, alpha, beta, gamma])
+
+    def adiff(self, afrom: np.ndarray, ato: np.ndarray) -> float:
+        diff = ato - afrom
+        return float(diff @ diff)
