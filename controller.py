@@ -12,13 +12,15 @@ from arm.sim import BASE_HEIGHT, UPPER_ARM, FOREARM, GRIPPER
 from dataclasses import dataclass
 
 import math
+import sys
 
 MAX_SPEED = 2.0 # rad/s
 MAX_ACCELERATION = 10.0 # rad/s^2
 
 APPLE_DIAMETER = 0.08 # in meters, so 8cm
+APPLE_GRIP = APPLE_DIAMETER - 2e-2 # 6cm
 
-ANGLE_DIFF_THRESHOLD = 2E-03 # in rad
+ANGLE_DIFF_THRESHOLD = 87E-04 # in rad, 0.5 degrees
 VELOCITY_THRESHOLD = 5E-02 # rad/s
 
 
@@ -69,7 +71,7 @@ class Controller:
                 Phase(
                     start_joints=obs.joint_positions,
                     end_joints=self.joints_from_coord(
-                        np.array([obs.apple_position[0], obs.apple_position[1], obs.apple_position[2] + 0.08])
+                        np.array([obs.apple_position[0], obs.apple_position[1], obs.apple_position[2] + APPLE_DIAMETER])
                     ),
                     gripper_gap=GRIPPER_MAX,
                     start_time=obs.time,
@@ -77,7 +79,7 @@ class Controller:
                 ),
                 Phase(
                     start_joints=self.joints_from_coord(
-                        np.array([obs.apple_position[0], obs.apple_position[1], obs.apple_position[2] + 0.08])
+                        np.array([obs.apple_position[0], obs.apple_position[1], obs.apple_position[2] + APPLE_DIAMETER])
                     ),
                     end_joints=self.joints_from_coord(
                         np.array([obs.apple_position[0], obs.apple_position[1], obs.apple_position[2]]),
@@ -93,7 +95,7 @@ class Controller:
                     end_joints=self.joints_from_coord(
                         np.array([obs.apple_position[0], obs.apple_position[1], obs.apple_position[2]]),
                     ),
-                    gripper_gap=0.05,
+                    gripper_gap=APPLE_GRIP,
                     start_time=0.0,
                     min_duration=0.0,
                 ),
@@ -104,7 +106,7 @@ class Controller:
                     end_joints=self.joints_from_coord(
                         np.array([obs.apple_position[0], obs.apple_position[1], obs.apple_position[2]+0.2]),
                     ),
-                    gripper_gap=0.05,
+                    gripper_gap=APPLE_GRIP,
                     start_time=0.0,
                     min_duration=0.0,
                 )
@@ -123,7 +125,10 @@ class Controller:
                 np.array([1.5*abs(d)/MAX_SPEED for d in self.deltas]),
                 np.array([math.sqrt(6*abs(d)/MAX_ACCELERATION) for d in self.deltas]),
             ))
-        ) + 0.5
+        )
+
+        if phase.min_duration == 0:
+            phase.min_duration = 0.5
 
         self.current_phase = phase
         self.current_phase_idx = phase_idx
@@ -133,7 +138,7 @@ class Controller:
         if self.current_phase is not None:
             diff = self.adiff(obs.joint_positions, self.current_phase.end_joints)
             elapsed = obs.time - self.current_phase.start_time
-            velocity = math.sqrt(np.sum(obs.joint_velocities**2))
+            velocity =np.linalg.norm(obs.joint_velocities)
 
             if elapsed >= self.current_phase.min_duration and diff < ANGLE_DIFF_THRESHOLD and velocity < VELOCITY_THRESHOLD:
                 if self.current_phase_idx == len(self.motion) - 1:
@@ -171,7 +176,12 @@ class Controller:
         z_wrist = z - BASE_HEIGHT + GRIPPER
         r_wrist = r
 
-        beta = -1 * math.acos((z_wrist**2+r_wrist**2-UPPER_ARM**2-FOREARM**2)/(2*UPPER_ARM*FOREARM))
+        beta = 0.0
+        try:
+            beta = -1 * math.acos((z_wrist**2+r_wrist**2-UPPER_ARM**2-FOREARM**2)/(2*UPPER_ARM*FOREARM))
+        except ValueError as e:
+            print(f"acos error: {e}")
+            sys.exit(1)
 
         A = UPPER_ARM + FOREARM*math.cos(beta)
         B = FOREARM * math.sin(beta)
@@ -183,5 +193,4 @@ class Controller:
         return np.array([delta, alpha, beta, gamma])
 
     def adiff(self, afrom: np.ndarray, ato: np.ndarray) -> float:
-        diff = ato - afrom
-        return float(diff @ diff)
+        return np.linalg.norm(ato - afrom)
