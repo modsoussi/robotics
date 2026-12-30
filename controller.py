@@ -18,8 +18,8 @@ MAX_ACCELERATION = 10.0 # rad/s^2
 
 APPLE_DIAMETER = 0.08 # in meters, so 8cm
 
-ANGLE_DIFF_THRESHOLD = 2E-3 # in rad
-VELOCITY_THRESHOLD = 5E03 # rad/s
+ANGLE_DIFF_THRESHOLD = 2E-03 # in rad
+VELOCITY_THRESHOLD = 5E-02 # rad/s
 
 
 @dataclass()
@@ -137,13 +137,13 @@ class Controller:
 
             if elapsed >= self.current_phase.min_duration and diff < ANGLE_DIFF_THRESHOLD and velocity < VELOCITY_THRESHOLD:
                 if self.current_phase_idx == len(self.motion) - 1:
-                    return Command(joints=self.current_phase.end_joints, gripper=obs.gripper_opening)
+                    return Command(joints=self.current_phase.end_joints, gripper=self.current_phase.gripper_gap)
 
                 
                 self.start_motion_phase(self.current_phase_idx+1, obs)
                 elapsed = 0
 
-            tau = elapsed / self.current_phase.min_duration
+            tau = min(1.0, elapsed / self.current_phase.min_duration)
             next_joint_angles = self.deltas * (-2*tau**3+3*tau**2) + self.current_phase.start_joints
 
             return Command(joints=next_joint_angles, gripper=self.current_phase.gripper_gap)
