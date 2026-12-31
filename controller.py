@@ -177,8 +177,7 @@ class Controller:
         try:
             beta = -1 * math.acos((z_wrist**2+r_wrist**2-UPPER_ARM**2-FOREARM**2)/(2*UPPER_ARM*FOREARM))
         except ValueError as e:
-            print(f"acos error: {e}")
-            sys.exit(1)
+            print(f"target {coords} out of reach")
 
         A = UPPER_ARM + FOREARM*math.cos(beta)
         B = FOREARM * math.sin(beta)
