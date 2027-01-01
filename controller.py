@@ -94,11 +94,11 @@ class Controller:
                         np.array([obs.apple_position[0], obs.apple_position[1], obs.apple_position[2]]),
                     ),
                     gripper_gap=APPLE_GRIP,
-                    min_duration=0.0,
+                    min_duration=0.5,
                 ),
                 Phase(
                     end_joints=self.joints_from_coord(
-                        np.array([obs.apple_position[0], obs.apple_position[1], obs.apple_position[2]+0.2]),
+                        np.array([obs.apple_position[0], obs.apple_position[1], obs.apple_position[2]+0.25]),
                     ),
                     gripper_gap=APPLE_GRIP,
                     min_duration=0.0,
@@ -119,20 +119,18 @@ class Controller:
             ))
         )
 
-        if duration == 0:
-            duration = 0.5
-
         self.state = MotionState(
             phase_idx=phase_idx,
             phase=phase,
             start_joints=obs.joint_positions,
             deltas=deltas,
-            duration=float(duration),
+            duration=max(float(duration), phase.min_duration),
             start_time=obs.time,
         )
 
     def step(self, obs: Observation) -> Command:
         """Called 100 times per simulated second."""
+
         if self.state is None:
             return Command(joints=self.initial_joints, gripper=GRIPPER_MAX)
 
