@@ -12,10 +12,9 @@ from arm.sim import BASE_HEIGHT, UPPER_ARM, FOREARM, GRIPPER
 from dataclasses import dataclass
 
 import math
-import sys
 
-MAX_SPEED = 2.0 # rad/s
-MAX_ACCELERATION = 10.0 # rad/s^2
+MAX_SPEED = 1.8 # rad/s
+MAX_ACCELERATION = 8.0 # rad/s^2
 
 APPLE_DIAMETER = 0.08 # in meters, so 8cm
 APPLE_GRIP = APPLE_DIAMETER - 2e-2 # 6cm
@@ -30,7 +29,7 @@ class Phase:
 
     end_joints: np.ndarray
     gripper_gap: float
-    min_duration: float
+    min_duration: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -54,55 +53,21 @@ class Controller:
         self.state: MotionState | None = None
 
         if obs.goal is not None:
-            if obs.goal.shape == (3,):
-                self.motion = [
-                    Phase(
-                        end_joints=self.joints_from_coord(obs.goal),
-                        gripper_gap=GRIPPER_MAX,
-                        min_duration=0.0
-                    )
-                ]
-                
-            if obs.goal.shape == (4,):
-                self.motion = [
-                    Phase(
-                        end_joints=obs.goal,
-                        gripper_gap=GRIPPER_MAX,
-                        min_duration=0.0
-                    )
-                ]
+            # The goal is either an xyz point or 4 joint angles.
+            end_joints = self.joints_from_coord(obs.goal) if obs.goal.shape == (3,) else obs.goal
+            self.motion = [Phase(end_joints=end_joints, gripper_gap=GRIPPER_MAX, min_duration=0.0)]
 
         elif obs.apple_position is not None:
-            self.pickup = True
+            x, y, z = obs.apple_position
+            hover = self.joints_from_coord(np.array([x, y, z + APPLE_DIAMETER]))
+            grasp = self.joints_from_coord(np.array([x, y, z]))
+            lift = self.joints_from_coord(np.array([x, y, z + 0.25]))
+
             self.motion = [
-                Phase(
-                    end_joints=self.joints_from_coord(
-                        np.array([obs.apple_position[0], obs.apple_position[1], obs.apple_position[2] + APPLE_DIAMETER])
-                    ),
-                    gripper_gap=GRIPPER_MAX,
-                    min_duration=0.0
-                ),
-                Phase(
-                    end_joints=self.joints_from_coord(
-                        np.array([obs.apple_position[0], obs.apple_position[1], obs.apple_position[2]]),
-                    ),
-                    gripper_gap=GRIPPER_MAX,
-                    min_duration=0.0,
-                ),
-                Phase(
-                    end_joints=self.joints_from_coord(
-                        np.array([obs.apple_position[0], obs.apple_position[1], obs.apple_position[2]]),
-                    ),
-                    gripper_gap=APPLE_GRIP,
-                    min_duration=0.5,
-                ),
-                Phase(
-                    end_joints=self.joints_from_coord(
-                        np.array([obs.apple_position[0], obs.apple_position[1], obs.apple_position[2]+0.25]),
-                    ),
-                    gripper_gap=APPLE_GRIP,
-                    min_duration=0.0,
-                )
+                Phase(end_joints=hover, gripper_gap=GRIPPER_MAX, min_duration=0.0),
+                Phase(end_joints=grasp, gripper_gap=GRIPPER_MAX, min_duration=0.0),
+                Phase(end_joints=grasp, gripper_gap=APPLE_GRIP, min_duration=0.5),
+                Phase(end_joints=lift, gripper_gap=APPLE_GRIP, min_duration=0.0),
             ]
 
         if len(self.motion) > 0:
@@ -174,7 +139,7 @@ class Controller:
         beta = 0.0
         try:
             beta = -1 * math.acos((z_wrist**2+r_wrist**2-UPPER_ARM**2-FOREARM**2)/(2*UPPER_ARM*FOREARM))
-        except ValueError as e:
+        except ValueError:
             print(f"target {coords} out of reach")
 
         A = UPPER_ARM + FOREARM*math.cos(beta)
